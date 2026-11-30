@@ -390,6 +390,7 @@ function drawStations(P) {
     const icon = lvl === 3 && s.kw ? pillIcon('fav', '♥ ' + Math.round(s.kw) + '<small>kW</small>', '#E0457B') : symIcon('favm', '♥', lvl);
     L.marker([s.lat, s.lon], { icon, keyboard: false, zIndexOffset: 500 }).on('click', open(s)).addTo(LY.favs);
   }
+  if (view === 'station' && selSt) L.circleMarker([selSt.lat, selSt.lon], { radius: lvl === 3 ? 30 : 16, color: '#2D5BFF', weight: 3, fill: true, fillColor: '#2D5BFF', fillOpacity: .12, interactive: false }).addTo(LY.favs);
   const ps = lvl === 1 ? 32 : 40;
   P.stops.forEach((x, i) => L.marker([x.st.lat, x.st.lon], { zIndexOffset: 1000, keyboard: false, icon: L.divIcon({ className: '', html: `<div class="mkw"><div class="pin" style="width:${ps}px;height:${ps}px">${i + 1}</div></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }) })
     .on('click', e => { L.DomEvent.stop(e); stopIdx = i; go('stop'); }).addTo(LY.stops));
