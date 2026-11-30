@@ -132,11 +132,15 @@ async function route(pts) {
   return j.routes.slice(0, 3).map(rt => {
     const coords = rt.geometry.coordinates.map(c => [c[1], c[0]]);
     const k = Math.cos(rad(coords[Math.floor(coords.length / 2)][0]));
-    const px = coords.map(c => c[1] * k), py = coords.map(c => c[0]);
     const cum = [0];
     for (let i = 1; i < coords.length; i++) cum.push(cum[i - 1] + dkm(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]));
+    // vereinfachte Linie (Punkt etwa alle 250 m) für schnelle Abstandsberechnung
+    const px = [], py = [], pc = []; let last = -1;
+    coords.forEach((c, i) => { if (cum[i] - last >= .25 || i === coords.length - 1) { px.push(c[1] * k); py.push(c[0]); pc.push(cum[i]); last = cum[i]; } });
+    let la0 = 90, la1 = -90, lo0 = 180, lo1 = -180;
+    coords.forEach(c => { la0 = Math.min(la0, c[0]); la1 = Math.max(la1, c[0]); lo0 = Math.min(lo0, c[1]); lo1 = Math.max(lo1, c[1]); });
     const via = [...new Set(rt.legs.map(l => l.summary).join(', ').split(', ').filter(Boolean))].slice(0, 3).join(' · ');
-    return { coords, px, py, k, cum, km: rt.distance / 1000, min: rt.duration / 60, via, st: [] };
+    return { coords, px, py, pc, box: [la0, lo0, la1, lo1], k, cum, km: rt.distance / 1000, min: rt.duration / 60, via, st: [] };
   });
 }
 function proj(s, rt) {
@@ -145,7 +149,7 @@ function proj(s, rt) {
     const ax = X[i - 1], ay = Y[i - 1], dx = X[i] - ax, dy = Y[i] - ay, L2 = dx * dx + dy * dy;
     let t = L2 ? ((px - ax) * dx + (py - ay) * dy) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
     const ex = px - ax - t * dx, ey = py - ay - t * dy, d = ex * ex + ey * ey;
-    if (d < best) { best = d; along = rt.cum[i - 1] + t * (rt.cum[i] - rt.cum[i - 1]); }
+    if (d < best) { best = d; along = rt.pc[i - 1] + t * (rt.pc[i] - rt.pc[i - 1]); }
   }
   s.off = Math.sqrt(best) * 111.2; s.along = along; s.detour = s.off * 2 * 1.3 / 45 * 60;
   return s;
@@ -188,38 +192,53 @@ function merge(list) {
   }
   return out;
 }
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-async function loadStations() {
-  const ck = 'lp_st_' + [A, B, ...vias].map(p => p.lat.toFixed(3) + ',' + p.lon.toFixed(3)).join('|') + '|' + ROUTES.length;
-  let list = store.get(ck, null);
-  if (!list) {
-    const pts = [];
-    ROUTES.forEach((rt, n) => {
-      const idx = rt.coords.map((_, i) => i); if (n % 2) idx.reverse();
-      let last = -99;
-      idx.forEach((i, j) => { if (Math.abs(rt.cum[i] - last) >= 4 || j === idx.length - 1) { pts.push(rt.coords[i][0].toFixed(4) + ',' + rt.coords[i][1].toFixed(4)); last = rt.cum[i]; } });
-    });
-    const P = pts.join(',');
-    const q = `[out:json][timeout:150];(nwr["amenity"="charging_station"](around:3000,${P});nwr["amenity"="charging_station"]["capacity"~"^([6-9]|[1-9][0-9]+)$"](around:20000,${P}););out center tags;`;
-    let j = null, n = 0;
-    for (const ep of OVERPASS) {
-      n++;
-      loading('Suche Ladesäulen …', n > 1 ? `Server ${n} von ${OVERPASS.length}` : 'dauert meist 20–60 Sekunden');
-      try { j = await getJSON(ep, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 160000); break; } catch (e) {}
-    }
-    if (!j) throw new Error('Die Ladesäulen-Server antworten gerade nicht. Bitte gleich noch einmal versuchen.');
-    list = merge(j.elements.map(parseSt).filter(Boolean));
-    // Zwischenspeicher: höchstens 4 Strecken
-    const keys = store.get('lp_st_keys', []).filter(k => k !== ck);
-    keys.unshift(ck);
-    while (keys.length > 4) store.del(keys.pop());
-    if (!store.set(ck, list)) { keys.slice(1).forEach(k => store.del(k)); store.set(ck, list); keys.length = 1; }
-    store.set('lp_st_keys', keys);
+/* Ladesäulen in Deutschland: Ladesäulenregister der Bundesnetzagentur (data/stations.json, wöchentlich aktualisiert).
+   Außerhalb Deutschlands zusätzlich OpenStreetMap über Overpass, falls erreichbar. */
+let DB = null;
+async function loadDB() {
+  if (DB) return DB;
+  const j = await getJSON('data/stations.json', { cache: 'default' }, 45000);
+  DB = j.s.map((r, i) => {
+    const op = j.ops[r[4]] || 'Ladestation';
+    return { id: 'b' + i, lat: r[0], lon: r[1], kw: r[2], known: true, ccs: true, cap: r[3], op, name: op + (r[5] ? ' ' + r[5] : ''),
+      addr: [r[6], r[5]].filter(Boolean).join(', '), h: r[7], tesla: /tesla/i.test(op) };
+  });
+  DB.built = j.built;
+  return DB;
+}
+const inDE = (lat, lon) => lat > 47.27 && lat < 55.06 && lon > 5.87 && lon < 15.04;
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+async function foreignStations() {
+  const pts = [];
+  ROUTES.forEach(rt => { let last = -99; rt.coords.forEach((c, i) => { if (rt.cum[i] - last >= 5 && !inDE(c[0], c[1])) { pts.push(c[0].toFixed(3) + ',' + c[1].toFixed(3)); last = rt.cum[i]; } }); });
+  if (pts.length < 3) return [];
+  const q = `[out:json][timeout:25];nwr["amenity"="charging_station"]["socket:type2_combo"](around:3000,${pts.join(',')});out center tags;`;
+  for (const ep of OVERPASS) {
+    try { const j = await getJSON(ep, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }, 30000);
+      return merge(j.elements.map(parseSt).filter(Boolean)).filter(s => !inDE(s.lat, s.lon)); } catch (e) {}
   }
+  toast('Für den Teil im Ausland konnten keine Ladesäulen geladen werden.');
+  return [];
+}
+async function loadStations() {
+  loading('Lade Ladesäulen …', 'Bundesnetzagentur');
+  const db = await loadDB();
+  const abroad = ROUTES.some(rt => rt.coords.filter((c, i) => i % 50 === 0).some(c => !inDE(c[0], c[1])));
+  let extra = [];
+  if (abroad) { loading('Suche Ladesäulen im Ausland …', 'OpenStreetMap'); extra = await foreignStations(); }
   loading('Plane Ladestopps …');
   await new Promise(r => setTimeout(r, 30));
-  for (const rt of ROUTES) rt.st = list.map(s => proj({ ...s }, rt));
-  return list.length;
+  const all = db.concat(extra);
+  for (const rt of ROUTES) {
+    const m = .3, [a0, o0, a1, o1] = rt.box;
+    rt.st = [];
+    for (const s of all) {
+      if (s.lat < a0 - m || s.lat > a1 + m || s.lon < o0 - m * 1.6 || s.lon > o1 + m * 1.6) continue;
+      const c = proj({ ...s }, rt);
+      if (c.off <= 20) rt.st.push(c);
+    }
+  }
+  return ROUTES[0].st.length;
 }
 
 /* ---------- Ladeplanung ---------- */
@@ -244,14 +263,30 @@ function plan(rt, o = {}) {
     if (o[i]) { const x = cand.find(c => c.id === o[i]); if (x) pick = x; }
     const arrive = soc - pct(pick.along - pos + pick.off);
     const need = pct(rt.km - pick.along + pick.off) + S.minDest + 3;
-    const to = Math.min(100, need <= S.target + 10 ? Math.max(arrive, need) : Math.max(arrive, S.target));
+    const to = Math.min(100, need <= S.target + 15 ? Math.max(arrive, need) : Math.max(arrive, S.target));
     stops.push({ st: pick, arrive, to, min: chargeMin(arrive, to, pick.kw), alts: cand.filter(c => c !== pick).slice(0, 6) });
     pos = pick.along; soc = to - pct(pick.off);
   }
   const chargeT = stops.reduce((a, x) => a + x.min, 0), detT = stops.reduce((a, x) => a + x.st.detour, 0);
   return { stops, warn, destSoc: soc - pct(rt.km - pos), chargeT, detT, total: rt.min + chargeT + detT };
 }
-const curPlan = () => plan(R(), ov);
+// Wählt pro Stopp den Lader mit der kürzesten Gesamtzeit; kleine Standorte (unter 4 Ladepunkten)
+// bekommen 4 min Aufschlag, weil sie öfter belegt sind. Vom Nutzer gewählte Stopps bleiben.
+function planBest(rt, user = {}) {
+  const o = { ...user };
+  const eff = p => p.warn ? 1e9 : p.total + p.stops.reduce((a, x) => a + (x.st.cap && x.st.cap < 4 ? 4 : 0), 0);
+  for (let i = 0; i < 12; i++) {
+    const P = plan(rt, o);
+    if (i >= P.stops.length) return P;
+    if (o[i]) continue;
+    const x = P.stops[i];
+    let best = x.st.id, bv = eff(P);
+    for (const c of x.alts) { const v = eff(plan(rt, { ...o, [i]: c.id })); if (v < bv - .5) { bv = v; best = c.id; } }
+    o[i] = best;
+  }
+  return plan(rt, o);
+}
+const curPlan = () => planBest(R(), ov);
 function hubs(rt) {
   return rt.st.filter(s => s.ccs && s.kw >= 100 && s.cap >= 6)
     .map(s => ({ s, v: Math.min(s.cap, 20) * Math.min(s.kw, 300) - s.detour * 40 }))
@@ -284,7 +319,7 @@ async function build(a, b) {
   if (!vias.length && ROUTES.length > 1) {
     // schnellste Route inklusive Laden vorauswählen
     let best = 0, bt = 1e9;
-    ROUTES.forEach((rt, i) => { const p = plan(rt); if (!p.warn && p.total < bt) { bt = p.total; best = i; } });
+    ROUTES.forEach((rt, i) => { const p = planBest(rt); if (!p.warn && p.total < bt) { bt = p.total; best = i; } });
     RI = best;
   }
   loading();
@@ -323,7 +358,8 @@ function drawRoutes() {
 }
 const kwColor = s => s.kw >= 150 ? '#0A8F5A' : s.kw >= 50 && s.known ? '#65A30D' : '#9CA3AF';
 function popup(s) {
-  return `<b>${esc(s.name)}</b><br>${s.op && s.op !== s.name ? esc(s.op) + '<br>' : ''}${s.known ? Math.round(s.kw) + ' kW' : 'Leistung unbekannt'}${s.cap ? ' · ' + s.cap + ' Plätze' : ''}<br>` +
+  return `<b>${esc(s.name)}</b><br>${s.op && s.op !== s.name ? esc(s.op) + '<br>' : ''}${s.known ? Math.round(s.kw) + ' kW' : 'Leistung unbekannt'}${s.cap ? ' · ' + s.cap + ' Ladepunkte' : ''}<br>` +
+    (s.addr ? esc(s.addr) + '<br>' : '') + (s.h === 1 ? 'rund um die Uhr<br>' : typeof s.h === 'string' ? esc(s.h) + '<br>' : '') +
     (s.off > .5 ? `${s.off.toFixed(1)} km neben der Route (~${Math.round(s.detour)} min Umweg)` : 'An der Route, km ' + Math.round(s.along)) +
     (s.tesla ? '<br><small>Tesla: Freigabe für andere Marken prüfen</small>' : '') +
     `<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm sec" data-fav="${esc(s.id)}">${favs[s.id] ? '♥ Favorit' : '♡ Merken'}</button>` +
@@ -402,7 +438,7 @@ function viewPlan() {
       <div class="row"><button class="btn pri" data-act="run">Route planen</button></div>
       ${recent.length ? '<h3>Zuletzt geplant</h3><div class="places">' + recent.map((r, i) => `<button class="place" data-recent="${i}"><span class="t"><b>${esc(r.from)} → ${esc(r.to)}</b></span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5B6270" stroke-width="2" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>`).join('') + '</div>' : ''}`;
   }
-  const plans = ROUTES.map((rt, i) => plan(rt, i === RI ? ov : {}));
+  const plans = ROUTES.map((rt, i) => planBest(rt, i === RI ? ov : {}));
   const ok = plans.map((p, i) => p.warn ? 1e9 : p.total);
   const best = ok.indexOf(Math.min(...ok)), shortest = ROUTES.reduce((a, r, i) => r.km < ROUTES[a].km ? i : a, 0);
   const maxT = Math.max(...plans.map(p => p.total));
@@ -430,9 +466,9 @@ function viewStop() {
   const P = curPlan(), x = P.stops[stopIdx];
   if (!x) { setTimeout(() => go('plan')); return ''; }
   const s = x.st;
-  const base = {}; Object.keys(ov).forEach(k => { if (+k < stopIdx) base[k] = ov[k]; });
+  const base = {}; P.stops.forEach((y, k) => { if (k < stopIdx) base[k] = y.st.id; });
   const opts = [s, ...x.alts].map(a => {
-    const p = a === s ? P : plan(R(), { ...base, [stopIdx]: a.id });
+    const p = a === s ? P : planBest(R(), { ...base, [stopIdx]: a.id });
     const dk = Math.round(a.along - s.along);
     return { a, d: p.total - P.total, note: a === s ? 'gewählt' : dk === 0 ? 'gleiche Stelle' : dk > 0 ? dk + ' km später' : -dk + ' km früher', stops: p.stops.length, warn: p.warn };
   });
@@ -440,12 +476,13 @@ function viewStop() {
   return `<div class="small">Stopp ${stopIdx + 1} von ${P.stops.length} · km ${Math.round(s.along)}</div>
     <div class="sh" style="align-items:flex-start;margin-top:2px"><h2 style="font-size:22px">${esc(s.name)}</h2>
       <button class="heart${favs[s.id] ? ' on' : ''}" data-fav="${esc(s.id)}" aria-label="${favs[s.id] ? 'Favorit entfernen' : 'Als Favorit merken'}"><svg width="20" height="20" viewBox="0 0 24 24" fill="${favs[s.id] ? '#E0457B' : 'none'}" stroke="#E0457B" stroke-width="2" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.3-9.2C1.5 8.6 3.6 5 7 5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.4 0 5.5 3.6 4.3 6.8C19.5 16.4 12 21 12 21z"/></svg></button></div>
-    <div class="pills"><span class="pill dark">${s.known ? Math.round(s.kw) + ' kW' : 'kW unbekannt'}</span>${s.cap ? `<span class="pill">${s.cap} Plätze</span>` : ''}${s.op && s.op !== s.name ? `<span class="pill">${esc(s.op)}</span>` : ''}<span class="pill">${s.off > .5 ? s.off.toFixed(1) + ' km abseits' : 'an der Route'}</span></div>
+    <div class="pills"><span class="pill dark">${s.known ? Math.round(s.kw) + ' kW' : 'kW unbekannt'}</span>${s.cap ? `<span class="pill">${s.cap} Ladepunkte</span>` : ''}<span class="pill">${s.off > .5 ? s.off.toFixed(1) + ' km abseits' : 'an der Route'}</span>${s.h === 1 ? '<span class="pill">24/7</span>' : ''}</div>
+    ${s.addr ? `<p class="small" style="margin:8px 0 0">${esc(s.addr)}${typeof s.h === 'string' ? ' · ' + esc(s.h) : ''}</p>` : ''}
     <div class="cbox"><div class="cbar"><i style="left:0;width:${Math.max(0, x.arrive)}%;background:#12161C"></i><i style="left:${Math.max(0, x.arrive)}%;width:${fill}%;background:#FFB000"></i></div><div class="nw" style="font-weight:600;font-size:14px">${Math.round(x.arrive)} → ${Math.round(x.to)} % · ${fmtMin(x.min)}</div></div>
     <div class="links"><a class="btn sm out" href="https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d" target="_blank" rel="noopener">Apple Karten</a><a class="btn sm out" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving" target="_blank" rel="noopener">Google Maps</a></div>
     <h3>${x.alts.length ? 'Alternativen' : 'Keine Alternativen in Reichweite'}</h3>
     <div class="alts">${opts.map(o => `<button class="alt${o.a === s ? ' on' : ''}" data-pick="${esc(o.a.id)}">
-      <span class="t"><b>${esc(o.a.name)}</b><span class="small">${o.a.known ? Math.round(o.a.kw) + ' kW' : 'kW ?'}${o.a.cap ? ' · ' + o.a.cap + ' Plätze' : ''}${o.a.off > .5 ? ' · ' + Math.round(o.a.detour) + ' min Umweg' : ''}${o.stops !== P.stops.length ? ' · ' + o.stops + ' Stopps' : ''}</span></span>
+      <span class="t"><b>${esc(o.a.name)}</b><span class="small">${o.a.known ? Math.round(o.a.kw) + ' kW' : 'kW ?'}${o.a.cap ? ' · ' + o.a.cap + ' Ladepunkte' : ''}${o.a.off > .5 ? ' · ' + Math.round(o.a.detour) + ' min Umweg' : ''}${o.stops !== P.stops.length ? ' · ' + o.stops + ' Stopps' : ''}</span></span>
       <span class="r"><b>${o.a === s ? 'gewählt' : o.warn ? '–' : fmtDelta(o.d)}</b><span class="small" style="display:block">${o.a === s ? fmtMin(P.total) + ' gesamt' : o.note}</span></span></button>`).join('')}</div>`;
 }
 
@@ -457,7 +494,7 @@ function viewExplore() {
     if (!rt) list = '<p class="empty">Plane zuerst eine Route. Dann zeige ich dir große Ladeparks bis 20 km neben der Strecke.</p>';
     else {
       const h = hubs(rt);
-      list = h.length ? h.map(s => placeRow(s, String(Math.min(s.cap, 99)), false)).join('') : '<p class="empty">Keine großen Ladeparks (6+ Plätze, 100+ kW) in der Nähe dieser Route gefunden.</p>';
+      list = h.length ? h.map(s => placeRow(s, String(Math.min(s.cap, 99)), false)).join('') : '<p class="empty">Keine großen Ladeparks (6+ Ladepunkte, 100+ kW) in der Nähe dieser Route gefunden.</p>';
     }
   } else {
     list = favList.length ? favList.map(([id, f]) => { const s = rt?.st.find(x => x.id === id); return placeRow(s || { ...f, id }, '♥', true, !s); }).join('')
@@ -470,7 +507,7 @@ function viewExplore() {
 }
 function placeRow(s, big, fav, far) {
   const planned = vias.some(v => v.id === s.id);
-  const meta = far ? 'Nicht in der Nähe dieser Route' : `${s.cap ? s.cap + ' Plätze · ' : ''}${s.known ? Math.round(s.kw) + ' kW · ' : ''}${s.off < 1 ? 'an der Route' : '+' + Math.round(s.detour) + ' min Umweg'}`;
+  const meta = far ? 'Nicht in der Nähe dieser Route' : `${s.cap ? s.cap + ' Ladepunkte · ' : ''}${s.known ? Math.round(s.kw) + ' kW · ' : ''}${s.off < 1 ? 'an der Route' : '+' + Math.round(s.detour) + ' min Umweg'}`;
   return `<div class="place"><span class="badge${fav ? ' fav' : ''}">${esc(big)}</span>
     <button class="t" data-fly="${s.lat},${s.lon}"><b>${esc(s.name)}</b><span class="small">${esc(meta)}</span></button>
     ${!far && R() && s.off <= 25 ? `<button class="btn sm ${planned ? 'pri' : 'out'}" data-via="${esc(s.id)}">${planned ? 'Eingeplant' : 'Einplanen'}</button>` : fav ? `<button class="btn sm out" data-fav="${esc(s.id)}" aria-label="Favorit entfernen">♥</button>` : ''}</div>`;
@@ -484,7 +521,8 @@ function viewAuto() {
     <div class="form" style="margin-top:0">${['minArr', 'target', 'minDest', 'minKw'].map(f).join('')}</div>
     <div class="row"><button class="btn sec" data-act="defaults">Standardwerte</button>${R() ? '<button class="btn pri" data-go="plan">Zur Route</button>' : ''}</div>
     <p class="note">Verbrauch: auf der Autobahn bei 130 km/h eher 19–21, im Winter mehr. Die Ladezeiten sind Schätzungen mit einer typischen Ladekurve für 120 kW.<br>
-    Daten: Ladesäulen aus OpenStreetMap (Leistung nicht überall gepflegt, keine Live-Belegung), Routen von OSRM, Karte von Esri. Version 1.0</p>`;
+    Ladesäulen: Ladesäulenregister der Bundesnetzagentur (CC BY 4.0)${DB?.built ? ', Stand ' + DB.built.split('-').reverse().join('.') : ''}, wöchentlich aktualisiert; im Ausland OpenStreetMap. Keine Live-Belegung. Routen: OSRM, Orte: OpenStreetMap, Karte: Esri. Version 1.1</p>
+    ${LOCK ? '<div class="row"><button class="btn sec" data-act="lock">App sperren</button></div>' : ''}`;
 }
 
 /* ---------- Fahrt (Akku-Band) ---------- */
@@ -495,7 +533,7 @@ function timeline(P, rt) {
     const drive = (x.st.along - pos) / rt.km * rt.min + x.st.detour / 2;
     rows.push({ k: 'leg', title: 'Fahrt', sub: `${Math.round(x.st.along - pos)} km · ${fmtMin(drive)}` });
     t += drive; pts.push([t, x.arrive]);
-    rows.push({ k: 'stop', i, title: x.st.name, sub: `km ${Math.round(x.st.along)} · ${x.st.known ? Math.round(x.st.kw) + ' kW' : 'kW ?'}${x.st.cap ? ' · ' + x.st.cap + ' Plätze' : ''} · an ${Math.round(x.arrive)} % → ${Math.round(x.to)} %`, time: fmtMin(x.min), at: clock(t) });
+    rows.push({ k: 'stop', i, title: x.st.name, sub: `km ${Math.round(x.st.along)} · ${x.st.known ? Math.round(x.st.kw) + ' kW' : 'kW ?'}${x.st.cap ? ' · ' + x.st.cap + ' Ladepunkte' : ''} · an ${Math.round(x.arrive)} % → ${Math.round(x.to)} %`, time: fmtMin(x.min), at: clock(t) });
     t += x.min; pts.push([t, x.to]);
     t += x.st.detour / 2; pos = x.st.along;
   });
@@ -567,7 +605,7 @@ function renderDrive() {
     <p class="small" style="text-align:center;margin:8px 0 0">${drivePos == null ? 'Geschätzt ab Start · GPS wartet auf Position' : 'Geschätzt aus deiner Position'} · gelb: Ankunft ${Math.round(arr)} %</p>
     <div class="dcard"><div class="sh"><span class="lab">${next ? 'Nächster Ladestopp' : 'Ziel'}</span><span class="small">km ${Math.round(tgt.along)}</span></div>
       <h1>${esc(tgt.name)}</h1>
-      <div class="dstats"><div><b>${fmtMin(mins)}</b><span>bis dahin</span></div><div><b>${Math.round(dist)} km</b><span>Strecke</span></div><div><b>${next ? (next.st.cap ? next.st.cap + ' Plätze' : Math.round(next.st.kw) + ' kW') : Math.round(arr) + ' %'}</b><span>${next ? (next.st.cap ? Math.round(next.st.kw) + ' kW' : 'Leistung') : 'Akku am Ziel'}</span></div></div>
+      <div class="dstats"><div><b>${fmtMin(mins)}</b><span>bis dahin</span></div><div><b>${Math.round(dist)} km</b><span>Strecke</span></div><div><b>${next ? Math.round(next.st.kw) + ' kW' : Math.round(arr) + ' %'}</b><span>${next ? (next.st.cap ? next.st.cap + ' Ladepunkte' : 'Leistung') : 'Akku am Ziel'}</span></div></div>
       <div class="row" style="margin-top:18px"><a class="btn pri" href="https://maps.apple.com/?daddr=${tgt.lat},${tgt.lon}&dirflg=d" target="_blank" rel="noopener">Apple Karten</a><a class="btn sec" href="https://www.google.com/maps/dir/?api=1&destination=${tgt.lat},${tgt.lon}&travelmode=driving" target="_blank" rel="noopener">Google</a></div></div>
     ${next ? `<div class="hint"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#8FA8FF" stroke-width="2" aria-hidden="true" style="flex:none"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16v.5" stroke-linecap="round"/></svg><span>Dort ca. ${fmtMin(next.min)} laden bis ${Math.round(next.to)} %${after ? `, danach weiter bis <b>${esc(after.st.name)}</b>` : ', dann reicht es bis ans Ziel'}.${next.alts.length ? ' <button data-stop="' + P.stops.indexOf(next) + '" style="color:#8FA8FF;text-decoration:underline">Alternativen</button>' : ''}</span></div>` : ''}
     <p class="small" style="margin-top:auto;padding-top:16px">Akkustand ist eine Schätzung aus dem geplanten Verbrauch, nicht aus dem Auto.</p>`;
@@ -586,7 +624,7 @@ document.addEventListener('click', e => {
   if (d.stop != null) { stopIdx = +d.stop; return go('stop'); }
   if (d.pick) {
     if (d.pick === curPlan().stops[stopIdx]?.st.id) return;
-    ov[stopIdx] = d.pick; Object.keys(ov).forEach(k => { if (+k > stopIdx) delete ov[k]; });
+    const cur = curPlan(); ov = {}; cur.stops.forEach((y, k) => { if (k < stopIdx) ov[k] = y.st.id; }); ov[stopIdx] = d.pick;
     return go('stop');
   }
   if (d.fav) { map.closePopup(); return toggleFav(d.fav); }
@@ -614,6 +652,36 @@ document.addEventListener('change', e => {
 $('backBtn').onclick = () => go('plan');
 $('grab').onclick = () => { if (view !== 'plan') return; sheetMin = !sheetMin; render(); };
 window.addEventListener('resize', layout);
+
+/* ---------- App-Sperre ----------
+   Einfache Sperre gegen neugierige Besucher. Gespeichert ist nur ein PBKDF2-Hash des Passworts.
+   Kein echter Schutz der Daten: der Code der App ist öffentlich. */
+const LOCK = null; // { salt: '…', iter: 150000, hash: '…' }
+async function pwHash(pw, salt, iter) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: iter }, key, 256);
+  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function showLock() {
+  $('lock').classList.remove('hide');
+  setTimeout(() => $('lockPw').focus(), 50);
+}
+$('lockForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const pw = $('lockPw').value;
+  $('lockBtn').disabled = true;
+  try {
+    if (await pwHash(pw, LOCK.salt, LOCK.iter) === LOCK.hash) {
+      store.set('lp_unlock', LOCK.hash); $('lock').classList.add('hide'); $('lockPw').value = ''; $('lockErr').textContent = '';
+    } else { $('lockErr').textContent = 'Passwort stimmt nicht.'; $('lockPw').select(); }
+  } catch (err) { $('lockErr').textContent = 'Entsperren hier nicht möglich (nur über https).'; }
+  $('lockBtn').disabled = false;
+});
+document.addEventListener('click', e => { if (e.target.closest('[data-act="lock"]')) { store.del('lp_unlock'); showLock(); } });
+if (LOCK && store.get('lp_unlock', '') !== LOCK.hash) showLock();
+
+// alte Zwischenspeicher aus Version 1.0 aufräumen
+try { Object.keys(localStorage).filter(k => k.startsWith('lp_st_')).forEach(k => localStorage.removeItem(k)); } catch (e) {}
 
 render();
 }

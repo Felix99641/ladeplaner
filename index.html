@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <div id="map" aria-label="Karte"></div>
@@ -76,8 +76,18 @@
   <span id="loadS"></span>
 </div>
 <div id="toast" class="toast hide" role="alert"></div>
+<div id="lock" class="lock hide">
+  <form id="lockForm" class="lockcard">
+    <img src="icon.svg" width="64" height="64" alt="">
+    <h1>Ladeplaner</h1>
+    <label for="lockPw">Passwort</label>
+    <input id="lockPw" type="password" autocomplete="current-password" enterkeyhint="go" required>
+    <p id="lockErr" class="lockerr" role="alert"></p>
+    <button id="lockBtn" class="btn pri" type="submit">Entsperren</button>
+  </form>
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

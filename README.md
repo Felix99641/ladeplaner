@@ -23,12 +23,20 @@ Am iPhone in Safari öffnen → Teilen → „Zum Home-Bildschirm“.
 | `style.css` | Aussehen |
 | `app.js` | Logik: Orte, Routen, Ladesäulen, Ladeplanung, Ansichten |
 | `manifest.webmanifest`, `icon*` | App-Symbol und Vollbild am Homescreen |
+| `data/stations.json` | Schnelllader in Deutschland (ab 40 kW, CCS), nach Standort zusammengefasst |
+| `tools/build-stations.mjs` | baut `data/stations.json` aus dem Register |
 
 ## Datenquellen
 
 - Orte: Nominatim (OpenStreetMap)
 - Routen: OSRM (öffentlicher Demo-Server)
-- Ladesäulen: Overpass API (OpenStreetMap) – Leistung nicht überall gepflegt, keine Live-Belegung
+- Ladesäulen in Deutschland: Ladesäulenregister der Bundesnetzagentur (CC BY 4.0), aufbereitet von [ratopi/ladesaeule](https://github.com/ratopi/ladesaeule), umgewandelt mit `tools/build-stations.mjs` in `data/stations.json`
+- Ladesäulen im Ausland: OpenStreetMap über die Overpass API, falls erreichbar
+- Keine Live-Belegung
 - Kartenbild: Esri World Street Map
 
 Einstellungen, Favoriten und schon gesuchte Strecken werden nur im Browser des Geräts gespeichert.
+
+## App-Sperre
+
+In `app.js` steht unter „App-Sperre“ die Konstante `LOCK`. Ist sie gesetzt, fragt die App einmal pro Gerät nach dem Passwort. Gespeichert ist nur ein PBKDF2-Hash. Das ist eine Sperre gegen neugierige Besucher, kein echter Datenschutz: der Code der App ist öffentlich.
