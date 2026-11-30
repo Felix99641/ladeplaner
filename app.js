@@ -253,20 +253,27 @@ function plan(rt, o = {}) {
   const stops = []; let pos = 0, soc = S.soc, warn = '';
   const fixed = id => picked.has(id) || vias.some(v => v.id === id);
   const usable = rt.st.filter(s => s.ccs && (fixed(s.id) ? s.off <= 25 : s.off <= 3 && s.kw >= S.minKw));
+  // fest eingeplante Säulen sind Pflichtstopps, in Reihenfolge der Strecke
+  const viaSt = vias.map(v => usable.find(s => s.id === v.id)).filter(Boolean).sort((a, b) => a.along - b.along);
   for (let i = 0; i < 15; i++) {
+    const nv = viaSt.find(s => s.along > pos + .5);
     const reach = (soc - S.minArr) / pct(1);
-    if (pos + (soc - S.minDest) / pct(1) >= rt.km) break;
-    const cand = usable.filter(s => s.along > pos + 3 && s.along + s.off <= pos + reach);
+    if (!nv && pos + (soc - S.minDest) / pct(1) >= rt.km) break;
+    let cand = usable.filter(s => s.along > pos + 3 && s.along + s.off <= pos + reach);
+    if (nv) cand = cand.filter(s => s.along <= nv.along);   // vor einem Pflichtstopp nur Säulen davor
     if (!cand.length) { warn = 'Kein passender Schnelllader in Reichweite. Versuche mehr Akku bei Abfahrt oder einen niedrigeren Wert bei „Lader ab kW“.'; break; }
     const score = s => (s.along - pos) / reach * 55 + Math.min(s.kw, S.maxkw * 1.25) / (S.maxkw * 1.25) * 30 + Math.min(s.cap || 2, 12) / 12 * 15 - s.detour * .8 + (favs[s.id] ? 15 : 0);
     cand.forEach(s => s.sc = score(s)); cand.sort((a, b) => b.sc - a.sc);
     let pick = cand[0];
-    const via = vias.map(v => cand.find(c => c.id === v.id)).find(Boolean); if (via) pick = via;
+    if (nv && cand.includes(nv)) pick = nv;
     if (o[i]) { const x = cand.find(c => c.id === o[i]); if (x) pick = x; }
     const arrive = soc - pct(pick.along - pos + pick.off);
-    const need = pct(rt.km - pick.along + pick.off) + S.minDest + 3;
-    // Selbst gewählte Stopps: so weit laden, dass kein weiterer Stopp nötig ist (wenn bis 100 % möglich).
-    const to = Math.min(100, (fixed(pick.id) ? need <= 100 : need <= S.target + 15) ? Math.max(arrive, need) : Math.max(arrive, S.target));
+    // so weit laden, dass der nächste Pflichtstopp bzw. das Ziel erreicht wird
+    const nxt = viaSt.find(s => s.along > pick.along + .5);
+    const need = nxt ? pct(nxt.along - pick.along + pick.off + nxt.off) + S.minArr + 3 : pct(rt.km - pick.along + pick.off) + S.minDest + 3;
+    // selbst gewählte Stopps dürfen bis 100 % laden, wenn dadurch ein weiterer Stopp entfällt
+    const lim = fixed(pick.id) ? 100 : S.target + 15;
+    const to = Math.min(100, need <= lim ? Math.max(arrive, need) : Math.max(arrive, S.target));
     stops.push({ st: pick, arrive, to, min: chargeMin(arrive, to, pick.kw), alts: cand.filter(c => c !== pick).slice(0, 6) });
     pos = pick.along; soc = to - pct(pick.off);
   }
@@ -354,12 +361,12 @@ async function toggleVia(id) {
     if (!added) return toast('Fester Stopp entfernt. Die Ladestopps werden wieder automatisch gewählt.');
     const P = curPlan(), k = P.stops.findIndex(x => x.st.id === added.id);
     if (k < 0) return toast(`${added.name} passt nicht in die Planung, z. B. weil sie außer Reichweite liegt.`);
-    const before = P.stops.slice(0, k).filter(x => !vias.some(v => v.id === x.st.id));
-    const after = P.stops.slice(k + 1).filter(x => !vias.some(v => v.id === x.st.id));
-    const direct = S.soc - pct(P.stops[k].st.along + P.stops[k].st.off);
-    if (before.length) toast(`Bis ${added.name} reicht der Akku nicht (Ankunft wäre ca. ${Math.round(direct)} %). Davor ist ein Stopp nötig.`);
-    else if (after.length) toast(`${added.name} ist dein Ladestopp. Auch mit 100 % reicht es ab dort nicht bis zum Ziel, danach ist noch ein Stopp nötig.`);
-    else toast(`${added.name} ist jetzt dein Ladestopp. Laden bis ${Math.round(P.stops[k].to)} %.`);
+    const names = l => l.map(x => x.st.name).join(', ');
+    const before = P.stops.slice(0, k).filter(x => !vias.some(v => v.id === x.st.id)), after = P.stops.slice(k + 1);
+    let msg = P.stops.length === 1 ? `${added.name} ist jetzt dein Ladestopp. Laden bis ${Math.round(P.stops[k].to)} %.` : `${added.name} ist jetzt Stopp ${k + 1}.`;
+    if (before.length) msg += ` Davor: ${names(before)}, damit du hinkommst.`;
+    if (after.length) msg += ` Danach noch: ${names(after)}.`;
+    toast(msg);
   } catch (e) { loading(); toast(e.message || 'Fehler'); }
 }
 function toggleFav(id) {
