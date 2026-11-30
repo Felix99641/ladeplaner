@@ -659,7 +659,7 @@ const ORDER = ['min', 'mid', 'max'];
 function snapPx(st) {
   const vh = window.innerHeight, nav = $('tabs').offsetHeight;
   const maxAvail = vh - nav - (view === 'plan' ? 110 : 80);
-  if (st === 'min') return 92;
+  if (st === 'min') return 70;
   if (st === 'max') return maxAvail;
   return Math.min(vh * (view === 'plan' ? .52 : view === 'auto' ? .78 : .64), maxAvail);
 }
@@ -669,7 +669,8 @@ function applySheet(anim = true) {
   s.style.maxHeight = snapPx(sheetState) + 'px';
   s.classList.toggle('min', sheetState === 'min');
 }
-$('grab').onclick = () => { if (justDragged) return; sheetState = sheetState === 'min' ? 'mid' : 'min'; applySheet(); };
+const refit = () => { if (R() && view === 'plan') setTimeout(fit, 320); };
+$('grab').onclick = () => { if (justDragged) return; sheetState = sheetState === 'min' ? 'mid' : 'min'; applySheet(); refit(); };
 {
   const sh = $('sheet');
   let y0 = 0, x0 = 0, h0 = 0, mode = null, lastY = 0, lastT = 0, vel = 0;
@@ -693,7 +694,7 @@ $('grab').onclick = () => { if (justDragged) return; sheetState = sheetState ===
       sh.style.transition = 'none';
     }
     if (e.cancelable) e.preventDefault();
-    sh.style.maxHeight = Math.max(70, Math.min(snapPx('max'), h0 - dy)) + 'px';
+    sh.style.maxHeight = Math.max(60, Math.min(snapPx('max'), h0 - dy)) + 'px';
     const dt = Math.max(1, e.timeStamp - lastT);
     vel = .7 * vel + .3 * ((t.clientY - lastY) / dt); lastY = t.clientY; lastT = e.timeStamp;
   }, { passive: false });
@@ -706,8 +707,10 @@ $('grab').onclick = () => { if (justDragged) return; sheetState = sheetState ===
     if (vel > .4) { i = 0; pts.forEach((p, k) => { if (p < h - 10) i = k; }); }
     else if (vel < -.4) { i = 2; for (let k = 2; k >= 0; k--) if (pts[k] > h + 10) i = k; }
     else i = pts.reduce((b, p, k) => Math.abs(p - h) < Math.abs(pts[b] - h) ? k : b, 0);
+    const changed = sheetState !== ORDER[i];
     sheetState = ORDER[i];
     applySheet();
+    if (changed) refit();
   };
   sh.addEventListener('touchend', end);
   sh.addEventListener('touchcancel', end);
