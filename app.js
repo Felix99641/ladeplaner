@@ -126,7 +126,7 @@ $('locBtn').onclick = () => {
 /* ---------- Routen ---------- */
 async function route(pts) {
   const url = 'https://router.project-osrm.org/route/v1/driving/' + pts.map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';') +
-    '?overview=full&geometries=geojson' + (pts.length === 2 ? '&alternatives=3' : '');
+    '?overview=full&geometries=geojson&steps=true' + (pts.length === 2 ? '&alternatives=3' : '');
   const j = await getJSON(url, {}, 30000);
   if (j.code !== 'Ok' || !j.routes?.length) throw new Error('Für diese Strecke wurde keine Route gefunden.');
   return j.routes.slice(0, 3).map(rt => {
