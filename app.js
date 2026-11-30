@@ -280,11 +280,12 @@ function plan(rt, o = {}) {
   const chargeT = stops.reduce((a, x) => a + x.min, 0), detT = stops.reduce((a, x) => a + x.st.detour, 0);
   return { stops, warn, destSoc: soc - pct(rt.km - pos), chargeT, detT, total: rt.min + chargeT + detT };
 }
-// Wählt pro Stopp den Lader mit der kürzesten Gesamtzeit; kleine Standorte (unter 4 Ladepunkten)
-// bekommen 4 min Aufschlag, weil sie öfter belegt sind. Vom Nutzer gewählte Stopps bleiben.
+// Wählt pro Stopp den Lader mit der kürzesten Gesamtzeit (jeder Stopp zählt 7 min extra, kleine
+// Standorte unter 4 Ladepunkten weitere 4 min, weil sie öfter belegt sind). Vom Nutzer gewählte Stopps bleiben.
 function planBest(rt, user = {}) {
   const o = { ...user };
-  const eff = p => p.warn ? 1e9 : p.total + p.stops.reduce((a, x) => a + (x.st.cap && x.st.cap < 4 ? 4 : 0), 0);
+  // Bewertung: Gesamtzeit + 7 min je Stopp (Abfahrt, Anstecken, Bezahlen) + 4 min für kleine Standorte
+  const eff = p => p.warn ? 1e9 : p.total + p.stops.reduce((a, x) => a + 7 + (x.st.cap && x.st.cap < 4 ? 4 : 0), 0);
   for (let i = 0; i < 12; i++) {
     const P = plan(rt, o);
     if (i >= P.stops.length) return P;
