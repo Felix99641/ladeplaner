@@ -26,7 +26,7 @@ let ROUTES = [], RI = 0;          // Routen und gewählte Route
 let vias = [];                    // feste Ladestopps
 let ov = {};                      // gewählte Alternativen: Stopp-Index -> Station-ID
 let view = 'plan', stopIdx = 0, exTab = 'top';
-let sheetMin = false, watchId = null, drivePos = null;
+let sheetState = 'mid', watchId = null, drivePos = null, justDragged = false;
 const R = () => ROUTES[RI];
 
 /* ---------- Karte ---------- */
@@ -323,7 +323,7 @@ async function build(a, b) {
     RI = best;
   }
   loading();
-  sheetMin = false;
+  sheetState = 'mid';
   go('plan'); drawRoutes(); fit();
   if (!n) toast('Entlang dieser Strecke wurden keine Ladesäulen gefunden.');
 }
@@ -401,6 +401,7 @@ function pickRoute(i) { RI = i; ov = {}; map.closePopup(); drawRoutes(); render(
 /* ---------- Ansichten ---------- */
 function go(v) {
   if (v !== 'drive' && watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; LY.me.clearLayers(); }
+  if (v !== view) sheetState = 'mid';
   view = v;
   render();
   if (v === 'stop') {
@@ -416,8 +417,7 @@ function render() {
   $('search').classList.toggle('hide', view !== 'plan');
   $('chips').classList.toggle('hide', view !== 'plan');
   $('backBtn').classList.toggle('hide', view !== 'stop');
-  $('sheet').classList.toggle('min', sheetMin && view === 'plan');
-  $('sheet').style.setProperty('--mh', view === 'plan' ? '52vh' : view === 'auto' ? '78vh' : '64vh');
+  applySheet();
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.go === (view === 'stop' ? 'plan' : view)));
   $('chipSoc').textContent = S.soc; $('chipCap').textContent = S.cap; $('chipKw').textContent = S.minKw;
   layout();
@@ -615,10 +615,11 @@ function renderDrive() {
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-go],[data-act],[data-route],[data-stop],[data-pick],[data-fav],[data-via],[data-ex],[data-fly],[data-recent]');
   if (!t) return;
+  if (justDragged && $('sheet').contains(t)) return;
   const d = t.dataset;
   if (d.go) {
     if ((d.go === 'fahrt' || d.go === 'drive') && !R()) return toast('Plane zuerst eine Route.');
-    sheetMin = false; return go(d.go);
+    return go(d.go);
   }
   if (d.route != null) return pickRoute(+d.route);
   if (d.stop != null) { stopIdx = +d.stop; return go('stop'); }
@@ -650,7 +651,68 @@ document.addEventListener('change', e => {
   if (R()) drawStations();
 });
 $('backBtn').onclick = () => go('plan');
-$('grab').onclick = () => { if (view !== 'plan') return; sheetMin = !sheetMin; render(); };
+
+/* ---------- Bottom Sheet ziehen ----------
+   Drei Stufen: eingeklappt, halb, groß. Ziehen am Griff oder an der Überschrift geht immer;
+   im Inhalt, wenn er ganz oben steht (nach unten) oder das Sheet noch wachsen kann (nach oben). */
+const ORDER = ['min', 'mid', 'max'];
+function snapPx(st) {
+  const vh = window.innerHeight, nav = $('tabs').offsetHeight;
+  const maxAvail = vh - nav - (view === 'plan' ? 110 : 80);
+  if (st === 'min') return 92;
+  if (st === 'max') return maxAvail;
+  return Math.min(vh * (view === 'plan' ? .52 : view === 'auto' ? .78 : .64), maxAvail);
+}
+function applySheet(anim = true) {
+  const s = $('sheet');
+  s.style.transition = anim ? '' : 'none';
+  s.style.maxHeight = snapPx(sheetState) + 'px';
+  s.classList.toggle('min', sheetState === 'min');
+}
+$('grab').onclick = () => { if (justDragged) return; sheetState = sheetState === 'min' ? 'mid' : 'min'; applySheet(); };
+{
+  const sh = $('sheet');
+  let y0 = 0, x0 = 0, h0 = 0, mode = null, lastY = 0, lastT = 0, vel = 0;
+  sh.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) { mode = 'scroll'; return; }
+    const t = e.touches[0];
+    y0 = lastY = t.clientY; x0 = t.clientX; lastT = e.timeStamp; vel = 0; mode = null;
+    h0 = sh.getBoundingClientRect().height;
+  }, { passive: true });
+  sh.addEventListener('touchmove', e => {
+    if (mode === 'scroll') return;
+    const t = e.touches[0], dy = t.clientY - y0, dx = t.clientX - x0;
+    if (!mode) {
+      if (Math.abs(dy) < 3 && Math.abs(dx) < 3) return;
+      if (Math.abs(dx) > Math.abs(dy)) { mode = 'scroll'; return; }
+      const onHead = e.target.closest('.grab,.sh');
+      const atTop = $('sbody').scrollTop <= 0;
+      const canGrow = h0 < snapPx('max') - 4 && $('sbody').scrollHeight > $('sbody').clientHeight + 2;
+      mode = onHead || (dy > 0 && atTop) || (dy < 0 && (canGrow || sheetState === 'min')) ? 'drag' : 'scroll';
+      if (mode === 'scroll') return;
+      sh.style.transition = 'none';
+    }
+    if (e.cancelable) e.preventDefault();
+    sh.style.maxHeight = Math.max(70, Math.min(snapPx('max'), h0 - dy)) + 'px';
+    const dt = Math.max(1, e.timeStamp - lastT);
+    vel = .7 * vel + .3 * ((t.clientY - lastY) / dt); lastY = t.clientY; lastT = e.timeStamp;
+  }, { passive: false });
+  const end = () => {
+    if (mode !== 'drag') { mode = null; return; }
+    mode = null;
+    justDragged = true; setTimeout(() => { justDragged = false; }, 80);
+    const h = sh.getBoundingClientRect().height, pts = ORDER.map(snapPx);
+    let i;
+    if (vel > .4) { i = 0; pts.forEach((p, k) => { if (p < h - 10) i = k; }); }
+    else if (vel < -.4) { i = 2; for (let k = 2; k >= 0; k--) if (pts[k] > h + 10) i = k; }
+    else i = pts.reduce((b, p, k) => Math.abs(p - h) < Math.abs(pts[b] - h) ? k : b, 0);
+    sheetState = ORDER[i];
+    applySheet();
+  };
+  sh.addEventListener('touchend', end);
+  sh.addEventListener('touchcancel', end);
+}
+window.addEventListener('resize', () => applySheet(false));
 window.addEventListener('resize', layout);
 
 /* ---------- App-Sperre ----------
