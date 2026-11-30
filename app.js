@@ -387,7 +387,8 @@ function drawStations() {
     .on('click', () => { stopIdx = i; go('stop'); }).addTo(LY.stops));
 }
 function pads() {
-  const sh = $('sheet').classList.contains('hide') ? 0 : $('sheet').offsetHeight;
+  // Zielhöhe des Sheets (nicht die gerade animierte Höhe)
+  const sh = $('sheet').classList.contains('hide') ? 0 : Math.min(snapPx(sheetState), $('grab').offsetHeight + $('sbody').scrollHeight);
   const top = view === 'plan' ? $('chips').getBoundingClientRect().bottom + 10 : 70;
   return { paddingTopLeft: [24, top], paddingBottomRight: [24, sh + 24 + (window.innerWidth > 700 ? 0 : 0)] };
 }
@@ -669,7 +670,7 @@ function applySheet(anim = true) {
   s.style.maxHeight = snapPx(sheetState) + 'px';
   s.classList.toggle('min', sheetState === 'min');
 }
-const refit = () => { if (R() && view === 'plan') setTimeout(fit, 320); };
+const refit = () => { if (R() && view === 'plan') fit(); };
 $('grab').onclick = () => { if (justDragged) return; sheetState = sheetState === 'min' ? 'mid' : 'min'; applySheet(); refit(); };
 {
   const sh = $('sheet');
