@@ -271,8 +271,8 @@ function plan(rt, o = {}) {
     // so weit laden, dass der nächste Pflichtstopp bzw. das Ziel erreicht wird
     const nxt = viaSt.find(s => s.along > pick.along + .5);
     const need = nxt ? pct(nxt.along - pick.along + pick.off + nxt.off) + S.minArr + 3 : pct(rt.km - pick.along + pick.off) + S.minDest + 3;
-    // selbst gewählte Stopps dürfen bis 100 % laden, wenn dadurch ein weiterer Stopp entfällt
-    const lim = fixed(pick.id) ? 100 : S.target + 15;
+    // bis 100 % laden, wenn dadurch ein zusätzlicher Stopp vor einem selbst gewählten Stopp oder dem Ziel entfällt
+    const lim = fixed(pick.id) || nxt ? 100 : S.target + 15;
     const to = Math.min(100, need <= lim ? Math.max(arrive, need) : Math.max(arrive, S.target));
     stops.push({ st: pick, arrive, to, min: chargeMin(arrive, to, pick.kw), alts: cand.filter(c => c !== pick).slice(0, 6) });
     pos = pick.along; soc = to - pct(pick.off);
