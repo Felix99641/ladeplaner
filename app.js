@@ -25,6 +25,7 @@ let A = null, B = null;           // Start/Ziel {lat,lon,name}
 let ROUTES = [], RI = 0;          // Routen und gewählte Route
 let vias = [];                    // feste Ladestopps
 let ov = {};                      // gewählte Alternativen: Stopp-Index -> Station-ID
+let picked = new Set();           // vom Nutzer ausdrücklich gewählte Stopps (Station-IDs)
 let view = 'plan', stopIdx = 0, exTab = 'top', selSt = null, prevView = 'plan';
 let sheetState = 'mid', watchId = null, drivePos = null, justDragged = false;
 const R = () => ROUTES[RI];
@@ -250,7 +251,8 @@ function chargeMin(from, to, kw) {
 }
 function plan(rt, o = {}) {
   const stops = []; let pos = 0, soc = S.soc, warn = '';
-  const usable = rt.st.filter(s => s.off <= 3 && s.ccs && s.kw >= S.minKw);
+  const fixed = id => picked.has(id) || vias.some(v => v.id === id);
+  const usable = rt.st.filter(s => s.ccs && (fixed(s.id) ? s.off <= 25 : s.off <= 3 && s.kw >= S.minKw));
   for (let i = 0; i < 15; i++) {
     const reach = (soc - S.minArr) / pct(1);
     if (pos + (soc - S.minDest) / pct(1) >= rt.km) break;
@@ -263,7 +265,8 @@ function plan(rt, o = {}) {
     if (o[i]) { const x = cand.find(c => c.id === o[i]); if (x) pick = x; }
     const arrive = soc - pct(pick.along - pos + pick.off);
     const need = pct(rt.km - pick.along + pick.off) + S.minDest + 3;
-    const to = Math.min(100, need <= S.target + 15 ? Math.max(arrive, need) : Math.max(arrive, S.target));
+    // Selbst gewählte Stopps: so weit laden, dass kein weiterer Stopp nötig ist (wenn bis 100 % möglich).
+    const to = Math.min(100, (fixed(pick.id) ? need <= 100 : need <= S.target + 15) ? Math.max(arrive, need) : Math.max(arrive, S.target));
     stops.push({ st: pick, arrive, to, min: chargeMin(arrive, to, pick.kw), alts: cand.filter(c => c !== pick).slice(0, 6) });
     pos = pick.along; soc = to - pct(pick.off);
   }
@@ -298,7 +301,7 @@ function hubs(rt) {
 async function run() {
   $('sugg').hidden = true;
   if (!$('from').value.trim() || !$('to').value.trim()) return toast('Bitte Start und Ziel eingeben.');
-  vias = []; ov = {};
+  vias = []; ov = {}; picked.clear();
   try {
     loading('Suche Orte …');
     const [a, b] = await Promise.all([geocode($('from')), geocode($('to'))]);
@@ -314,7 +317,7 @@ async function build(a, b) {
   let pts = [a];
   if (vias.length) pts = pts.concat([...vias].sort((x, y) => x.along - y.along));
   pts.push(b);
-  ROUTES = await route(pts); RI = 0; ov = {};
+  ROUTES = await route(pts); RI = 0; ov = {}; picked.clear();
   drawRoutes(); fit();
   const n = await loadStations();
   if (!vias.length && ROUTES.length > 1) {
@@ -328,13 +331,35 @@ async function build(a, b) {
   go('plan'); drawRoutes(); fit();
   if (!n) toast('Entlang dieser Strecke wurden keine Ladesäulen gefunden.');
 }
+// Welchen bestehenden Stopp ersetzt eine neu gewählte Säule? Den, der ihr auf der Strecke am nächsten liegt.
+function replacedStop(s, P) {
+  let k = -1, best = 1e9;
+  P.stops.forEach((x, i) => { const d = Math.abs(x.st.along - s.along); if (x.st.id !== s.id && d < best) { best = d; k = i; } });
+  return k;
+}
 async function toggleVia(id) {
   const i = vias.findIndex(v => v.id === id);
+  let added = null;
   if (i >= 0) vias.splice(i, 1);
-  else { const s = R()?.st.find(x => x.id === id); if (!s) return; vias.push({ id, lat: s.lat, lon: s.lon, name: s.name, along: s.along }); }
+  else {
+    const s = R()?.st.find(x => x.id === id); if (!s) return;
+    const P = curPlan(), k = replacedStop(s, P);
+    // ersetzt die Säule einen fest gewählten Stopp, fällt dieser weg
+    if (k >= 0) { const old = P.stops[k].st.id, j = vias.findIndex(v => v.id === old); if (j >= 0) vias.splice(j, 1); }
+    added = { id, lat: s.lat, lon: s.lon, name: s.name, along: s.along };
+    vias.push(added);
+  }
   try {
     await build(A, B);
-    if (vias.length) toast('Fester Stopp eingeplant. Mit festem Stopp gibt es nur eine Route.');
+    if (!added) return toast('Fester Stopp entfernt. Die Ladestopps werden wieder automatisch gewählt.');
+    const P = curPlan(), k = P.stops.findIndex(x => x.st.id === added.id);
+    if (k < 0) return toast(`${added.name} passt nicht in die Planung, z. B. weil sie außer Reichweite liegt.`);
+    const before = P.stops.slice(0, k).filter(x => !vias.some(v => v.id === x.st.id));
+    const after = P.stops.slice(k + 1).filter(x => !vias.some(v => v.id === x.st.id));
+    const direct = S.soc - pct(P.stops[k].st.along + P.stops[k].st.off);
+    if (before.length) toast(`Bis ${added.name} reicht der Akku nicht (Ankunft wäre ca. ${Math.round(direct)} %). Davor ist ein Stopp nötig.`);
+    else if (after.length) toast(`${added.name} ist dein Ladestopp. Auch mit 100 % reicht es ab dort nicht bis zum Ziel, danach ist noch ein Stopp nötig.`);
+    else toast(`${added.name} ist jetzt dein Ladestopp. Laden bis ${Math.round(P.stops[k].to)} %.`);
   } catch (e) { loading(); toast(e.message || 'Fehler'); }
 }
 function toggleFav(id) {
@@ -416,7 +441,7 @@ function fit() {
   const w = window.innerWidth > 700 ? { paddingTopLeft: [500, 40], paddingBottomRight: [40, 40] } : pads();
   map.fitBounds(L.latLngBounds(ROUTES.flatMap(r => [r.coords[0], ...r.coords.filter((_, i) => i % 20 === 0)])), { ...w, maxZoom: 13 });
 }
-function pickRoute(i) { RI = i; ov = {}; map.closePopup(); drawRoutes(); render(); }
+function pickRoute(i) { RI = i; ov = {}; picked.clear(); map.closePopup(); drawRoutes(); render(); }
 
 /* ---------- Ansichten ---------- */
 function go(v) {
@@ -505,6 +530,7 @@ function viewStop() {
     ${s.addr ? `<p class="small" style="margin:8px 0 0">${esc(s.addr)}${typeof s.h === 'string' ? ' · ' + esc(s.h) : ''}</p>` : ''}
     <div class="cbox"><div class="cbar"><i style="left:0;width:${Math.max(0, x.arrive)}%;background:#12161C"></i><i style="left:${Math.max(0, x.arrive)}%;width:${fill}%;background:#FFB000"></i></div><div class="nw" style="font-weight:600;font-size:14px">${Math.round(x.arrive)} → ${Math.round(x.to)} % · ${fmtMin(x.min)}</div></div>
     <div class="links"><a class="btn sm out" href="https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d" target="_blank" rel="noopener">Apple Karten</a><a class="btn sm out" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving" target="_blank" rel="noopener">Google Maps</a></div>
+    ${vias.some(v => v.id === s.id) ? `<p class="small" style="margin:12px 0 0">Von dir fest eingeplant. <button class="small" data-via="${esc(s.id)}" style="text-decoration:underline">Wieder automatisch wählen</button></p>` : ''}
     <h3>${x.alts.length ? 'Alternativen' : 'Keine Alternativen in Reichweite'}</h3>
     <div class="alts">${opts.map(o => `<button class="alt${o.a === s ? ' on' : ''}" data-pick="${esc(o.a.id)}">
       <span class="t"><b>${esc(o.a.name)}</b><span class="small">${o.a.known ? Math.round(o.a.kw) + ' kW' : 'kW ?'}${o.a.cap ? ' · ' + o.a.cap + ' Ladepunkte' : ''}${o.a.off > .5 ? ' · ' + Math.round(o.a.detour) + ' min Umweg' : ''}${o.stops !== P.stops.length ? ' · ' + o.stops + ' Stopps' : ''}</span></span>
@@ -517,6 +543,9 @@ function viewStation() {
   const si = P.stops.findIndex(x => x.st.id === s.id);
   const onRoute = rt && s.along != null && !s.far;
   const planned = vias.some(v => v.id === s.id);
+  const rk = si < 0 && onRoute ? replacedStop(s, P) : -1;
+  const arr = onRoute && si < 0 ? socAt({ stops: P.stops.filter((_, i) => i !== rk) }, s.along) - pct(s.off) : null;
+  const repl = arr == null ? '' : `<p class="small" style="margin:10px 0 0">${arr >= S.minArr ? `Ankunft dort mit ca. <b>${Math.round(arr)} %</b>` : `Ohne Zwischenstopp nicht erreichbar (Ankunft wäre ca. ${Math.round(arr)} %)`}${rk >= 0 ? ` · ersetzt ${esc(P.stops[rk].st.name)}` : ''}</p>`;
   const where = si >= 0 ? `Ladestopp ${si + 1} deiner Route · km ${Math.round(s.along)}`
     : onRoute ? (s.off > .5 ? `${s.off.toFixed(1)} km neben der Route · +${Math.round(s.detour)} min Umweg` : `Direkt an der Route · km ${Math.round(s.along)}`) : favs[s.id] ? 'Favorit' : '';
   return `<div class="small">${esc(where)}</div>
@@ -525,8 +554,9 @@ function viewStation() {
     <div class="pills">${s.kw ? `<span class="pill dark">${Math.round(s.kw)} kW</span>` : ''}${s.cap ? `<span class="pill">${s.cap} Ladepunkte</span>` : ''}${s.h === 1 ? '<span class="pill">24/7</span>' : ''}</div>
     ${s.addr || typeof s.h === 'string' ? `<p class="small" style="margin:10px 0 0">${esc(s.addr || '')}${typeof s.h === 'string' ? (s.addr ? ' · ' : '') + esc(s.h) : ''}</p>` : ''}
     ${s.tesla ? '<p class="small" style="margin:6px 0 0">Tesla Supercharger: in der Tesla-App prüfen, ob er für andere Marken freigegeben ist.</p>' : ''}
-    <div class="row">${si >= 0 ? `<button class="btn pri" data-stop="${si}">Ladestopp ansehen</button>`
-      : onRoute && s.off <= 25 ? `<button class="btn ${planned ? 'sec' : 'pri'}" data-via="${esc(s.id)}">${planned ? 'Nicht mehr einplanen' : 'Hier laden'}</button>` : ''}</div>
+    ${repl}
+    <div class="row">${si >= 0 ? `<button class="btn pri" data-stop="${si}">Ladestopp ansehen</button>${planned ? `<button class="btn sec" data-via="${esc(s.id)}">Entfernen</button>` : ''}`
+      : onRoute && s.off <= 25 ? `<button class="btn ${planned ? 'sec' : 'pri'}" data-via="${esc(s.id)}">${planned ? 'Nicht mehr einplanen' : rk >= 0 ? `Statt Stopp ${rk + 1} hier laden` : 'Hier laden'}</button>` : ''}</div>
     <div class="links"><a class="btn sm out" href="https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d" target="_blank" rel="noopener">Apple Karten</a><a class="btn sm out" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving" target="_blank" rel="noopener">Google Maps</a></div>`;
 }
 
@@ -669,7 +699,7 @@ document.addEventListener('click', e => {
   if (d.stop != null) { stopIdx = +d.stop; return go('stop'); }
   if (d.pick) {
     if (d.pick === curPlan().stops[stopIdx]?.st.id) return;
-    const cur = curPlan(); ov = {}; cur.stops.forEach((y, k) => { if (k < stopIdx) ov[k] = y.st.id; }); ov[stopIdx] = d.pick;
+    const cur = curPlan(); ov = {}; cur.stops.forEach((y, k) => { if (k < stopIdx) ov[k] = y.st.id; }); ov[stopIdx] = d.pick; picked.add(d.pick);
     return go('stop');
   }
   if (d.fav) { map.closePopup(); return toggleFav(d.fav); }
@@ -683,7 +713,7 @@ document.addEventListener('click', e => {
     return run();
   }
   if (d.act === 'run') return run();
-  if (d.act === 'reset') { ov = {}; if (vias.length) { vias = []; build(A, B).catch(err => { loading(); toast(err.message); }); } else render(); return; }
+  if (d.act === 'reset') { ov = {}; picked.clear(); if (vias.length) { vias = []; build(A, B).catch(err => { loading(); toast(err.message); }); } else render(); return; }
   if (d.act === 'defaults') { S = { ...DEF }; store.set('lp_settings', S); return render(); }
 });
 document.addEventListener('change', e => {
@@ -691,7 +721,7 @@ document.addEventListener('change', e => {
   const v = parseFloat(String(e.target.value).replace(',', '.'));
   if (!isFinite(v) || v <= 0) { e.target.value = S[k]; return toast('Bitte eine gültige Zahl eingeben.'); }
   S[k] = v; store.set('lp_settings', S);
-  ov = {}; $('chipSoc').textContent = S.soc; $('chipCap').textContent = S.cap; $('chipKw').textContent = S.minKw;
+  ov = {}; picked.clear(); $('chipSoc').textContent = S.soc; $('chipCap').textContent = S.cap; $('chipKw').textContent = S.minKw;
   if (R()) drawStations();
 });
 $('backBtn').onclick = () => go(view === 'station' ? prevView : 'plan');
