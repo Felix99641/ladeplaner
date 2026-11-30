@@ -10,6 +10,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#E9ECE6}
 body{font:15px/1.4 Inter,system-ui,-apple-system,sans-serif;color:var(--ink);overscroll-behavior:none}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:0;background:none;padding:0}
+button,a,.chip,.tab,.grab{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 h1,h2,h3,.big{font-family:'Space Grotesk',Inter,sans-serif;letter-spacing:-.01em}
 .hide{display:none!important}
@@ -18,13 +19,15 @@ h1,h2,h3,.big{font-family:'Space Grotesk',Inter,sans-serif;letter-spacing:-.01em
 
 #map{position:fixed;inset:0;z-index:0;background:#E9ECE6}
 .leaflet-control-attribution{font-size:10px!important;background:rgba(255,255,255,.75)!important}
-.leaflet-top.leaflet-right{top:calc(var(--sat) + 6px)}
+.leaflet-top.leaflet-right{top:var(--attr,calc(var(--sat) + 6px))}
+.leaflet-control-attribution{margin-right:12px!important;border-radius:6px}
 
 /* Suche */
 .search{position:fixed;z-index:12;top:calc(var(--sat) + 10px);left:12px;right:12px;max-width:456px;background:#fff;border-radius:20px;box-shadow:0 8px 24px rgba(18,22,28,.12);padding:6px 8px 6px 16px;display:flex;align-items:center;gap:12px}
 .fields{flex:1;display:flex;flex-direction:column}
 .fields label{font-size:12px;color:var(--mut);padding-top:5px}
-.fields input{border:0;outline:none;font-weight:600;font-size:16px;padding:0 0 6px;background:transparent;width:100%}
+.fields input{border:0;outline:none;font-weight:600;font-size:16px;padding:0 0 6px;background:transparent;width:100%;-webkit-appearance:none;appearance:none;border-radius:0}
+.fields input::-webkit-search-decoration{display:none}
 #from{border-bottom:1px solid #EEF0F3}
 .sbtns{display:flex;flex-direction:column;gap:6px}
 .ib{width:44px;height:44px;border-radius:14px;background:var(--soft);display:grid;place-items:center;flex:none}
@@ -57,7 +60,7 @@ h3{margin:18px 0 8px;font-size:16px}
 .btn{height:54px;border-radius:16px;font-weight:600;font-size:16px;display:flex;align-items:center;justify-content:center;gap:8px;padding:0 18px;text-decoration:none;flex:1}
 .btn.pri{background:var(--acc);color:#fff}
 .btn.sec{background:var(--soft);color:var(--ink);flex:0 0 auto}
-.btn.sm{height:40px;font-size:14px;border-radius:12px;padding:0 14px;flex:0 0 auto}
+.btn.sm{height:44px;font-size:14px;border-radius:12px;padding:0 14px;flex:0 0 auto}
 .btn.out{border:1.5px solid #C9CED8;background:#fff;color:var(--ink)}
 .row{display:flex;gap:10px;margin-top:14px}
 
@@ -104,7 +107,7 @@ h3{margin:18px 0 8px;font-size:16px}
 
 /* Entdecken */
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:var(--soft);border-radius:14px;padding:4px;margin-top:12px}
-.seg button{border-radius:10px;height:40px;font-size:14px;color:var(--mut);font-weight:500}
+.seg button{border-radius:10px;height:44px;font-size:14px;color:var(--mut);font-weight:500}
 .seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 4px rgba(18,22,28,.12)}
 .places{display:flex;flex-direction:column;gap:10px;margin-top:12px}
 .place{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:18px;padding:10px 10px 10px 12px}
@@ -169,7 +172,12 @@ h3{margin:18px 0 8px;font-size:16px}
 .toast{position:fixed;z-index:90;left:16px;right:16px;top:calc(var(--sat) + 16px);max-width:448px;background:var(--ink);color:#fff;border-radius:16px;padding:12px 16px;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
 
 /* Kartenmarker */
-.pin{background:var(--amb);color:var(--ink);border:3px solid #fff;border-radius:50%;width:32px;height:32px;display:grid;place-items:center;font:700 14px Inter,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.mkw{width:100%;height:100%;display:grid;place-items:center;cursor:pointer}
+.pin{background:var(--amb);color:var(--ink);border:3px solid #fff;border-radius:50%;width:32px;height:32px;display:grid;place-items:center;font:700 15px Inter,sans-serif;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.mk{height:30px;min-width:52px;padding:0 9px;border-radius:15px;border:2px solid #fff;color:#fff;font:700 13px/1 Inter,sans-serif;display:flex;align-items:center;justify-content:center;gap:1px;box-shadow:0 2px 6px rgba(0,0,0,.3);white-space:nowrap}
+.mk small{font-size:10px;font-weight:600;opacity:.85;margin-left:2px}
+.star.big{font-size:30px;line-height:30px}
+.favm.big{font-size:28px;line-height:28px}
 .star{color:#12161C;font-size:22px;line-height:22px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff}
 .favm{color:var(--pink);font-size:20px;line-height:20px;text-align:center;text-shadow:0 0 3px #fff,0 0 3px #fff}
 .me{width:18px;height:18px;border-radius:50%;background:var(--acc);border:3px solid #fff;box-shadow:0 0 0 6px rgba(45,91,255,.2)}
@@ -185,3 +193,10 @@ h3{margin:18px 0 8px;font-size:16px}
 .lockcard input{width:100%;height:50px;border:1px solid var(--line);border-radius:14px;padding:0 14px;font-size:16px}
 .lockerr{min-height:20px;margin:8px 0;color:#B42318;font-size:14px}
 .lockcard .btn{width:100%;flex:none}
+
+/* Kartenknöpfe */
+.fabs{position:fixed;z-index:15;right:12px;bottom:calc(var(--nav) + var(--sab) + var(--sh,0px) + 12px);display:flex;flex-direction:column;gap:10px;transition:bottom .28s cubic-bezier(.2,.8,.2,1)}
+.fab{width:48px;height:48px;border-radius:16px;background:#fff;box-shadow:0 2px 10px rgba(18,22,28,.18);display:grid;place-items:center}
+.fab:active,.btn:active,.chip:active,.alt:active,.sl:active,.rc:active{transform:scale(.97)}
+@media (min-width:700px){.fabs{bottom:calc(var(--nav) + var(--sab) + 16px)}}
+@media (prefers-reduced-motion:reduce){.fabs{transition:none}.fab:active,.btn:active,.chip:active,.alt:active,.sl:active,.rc:active{transform:none}}

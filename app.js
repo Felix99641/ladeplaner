@@ -25,7 +25,7 @@ let A = null, B = null;           // Start/Ziel {lat,lon,name}
 let ROUTES = [], RI = 0;          // Routen und gewählte Route
 let vias = [];                    // feste Ladestopps
 let ov = {};                      // gewählte Alternativen: Stopp-Index -> Station-ID
-let view = 'plan', stopIdx = 0, exTab = 'top';
+let view = 'plan', stopIdx = 0, exTab = 'top', selSt = null, prevView = 'plan';
 let sheetState = 'mid', watchId = null, drivePos = null, justDragged = false;
 const R = () => ROUTES[RI];
 
@@ -280,6 +280,7 @@ function planBest(rt, user = {}) {
     if (i >= P.stops.length) return P;
     if (o[i]) continue;
     const x = P.stops[i];
+    if (vias.some(v => v.id === x.st.id)) { o[i] = x.st.id; continue; }
     let best = x.st.id, bv = eff(P);
     for (const c of x.alts) { const v = eff(plan(rt, { ...o, [i]: c.id })); if (v < bv - .5) { bv = v; best = c.id; } }
     o[i] = best;
@@ -338,7 +339,7 @@ async function toggleVia(id) {
 }
 function toggleFav(id) {
   if (favs[id]) delete favs[id];
-  else { const s = R()?.st.find(x => x.id === id); if (s) favs[id] = { name: s.name, lat: s.lat, lon: s.lon }; }
+  else { const s = R()?.st.find(x => x.id === id) || (selSt?.id === id ? selSt : null); if (s) favs[id] = { name: s.name, lat: s.lat, lon: s.lon, kw: s.kw, cap: s.cap, addr: s.addr, h: s.h }; }
   store.set('lp_favs', favs);
   render();
 }
@@ -357,34 +358,51 @@ function drawRoutes() {
   end(R().coords[0], A.name); end(R().coords[R().coords.length - 1], B.name);
 }
 const kwColor = s => s.kw >= 150 ? '#0A8F5A' : s.kw >= 50 && s.known ? '#65A30D' : '#9CA3AF';
-function popup(s) {
-  return `<b>${esc(s.name)}</b><br>${s.op && s.op !== s.name ? esc(s.op) + '<br>' : ''}${s.known ? Math.round(s.kw) + ' kW' : 'Leistung unbekannt'}${s.cap ? ' · ' + s.cap + ' Ladepunkte' : ''}<br>` +
-    (s.addr ? esc(s.addr) + '<br>' : '') + (s.h === 1 ? 'rund um die Uhr<br>' : typeof s.h === 'string' ? esc(s.h) + '<br>' : '') +
-    (s.off > .5 ? `${s.off.toFixed(1)} km neben der Route (~${Math.round(s.detour)} min Umweg)` : 'An der Route, km ' + Math.round(s.along)) +
-    (s.tesla ? '<br><small>Tesla: Freigabe für andere Marken prüfen</small>' : '') +
-    `<div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm sec" data-fav="${esc(s.id)}">${favs[s.id] ? '♥ Favorit' : '♡ Merken'}</button>` +
-    (s.off <= 25 ? `<button class="btn sm sec" data-via="${esc(s.id)}">${vias.some(v => v.id === s.id) ? 'Nicht einplanen' : 'Hier laden'}</button>` : '') + '</div>';
-}
-function drawStations() {
+/* Marker passen sich dem Zoom an: Übersicht kleine Punkte, mittel größere Punkte,
+   nah beschriftete Pillen mit kW – immer mit großzügiger Tippfläche. */
+const cv = L.canvas({ padding: .3, tolerance: 14 });
+let lastP = null, drawnLvl = 0;
+const zoomLevel = () => { const z = map.getZoom(); return z >= 11 ? 3 : z >= 9 ? 2 : 1; };
+const pillIcon = (cls, text, bg) => L.divIcon({ className: '', html: `<div class="mkw"><div class="mk ${cls}" style="background:${bg}">${text}</div></div>`, iconSize: [64, 44], iconAnchor: [32, 22] });
+const symIcon = (cls, sym, lvl) => L.divIcon({ className: '', html: `<div class="mkw"><div class="${cls}${lvl > 1 ? ' big' : ''}">${sym}</div></div>`, iconSize: lvl > 1 ? [44, 44] : [30, 30], iconAnchor: lvl > 1 ? [22, 22] : [15, 15] });
+function drawStations(P) {
   ['st', 'hubs', 'stops', 'favs'].forEach(k => LY[k].clearLayers());
   const rt = R();
-  const P = rt ? curPlan() : { stops: [] };
+  lastP = P || (rt ? curPlan() : { stops: [] }); P = lastP;
+  const lvl = drawnLvl = zoomLevel();
+  const vb = lvl === 3 ? map.getBounds().pad(.5) : null;
+  const visible = s => !vb || vb.contains([s.lat, s.lon]);
   const stopIds = new Set(P.stops.map(x => x.st.id));
   const hubIds = new Set(rt ? hubs(rt).map(h => h.id) : []);
+  const open = s => e => { L.DomEvent.stop(e); openStation(s); };
   if (rt) for (const s of rt.st) {
     if (stopIds.has(s.id) || favs[s.id]) continue;
-    if (hubIds.has(s.id)) { L.marker([s.lat, s.lon], { icon: L.divIcon({ className: '', html: '<div class="star">★</div>', iconSize: [22, 22] }) }).bindPopup(() => popup(s)).addTo(LY.hubs); continue; }
-    if (s.off > 3) continue;
-    L.circleMarker([s.lat, s.lon], { radius: s.kw >= 50 ? 6 : 4, color: '#fff', weight: 1.5, fillColor: kwColor(s), fillOpacity: .95 }).bindPopup(() => popup(s)).addTo(LY.st);
+    const hub = hubIds.has(s.id);
+    if ((!hub && s.off > 3) || !visible(s)) continue;
+    if (lvl === 3) L.marker([s.lat, s.lon], { icon: pillIcon(hub ? 'hub' : '', (hub ? '★ ' : '') + Math.round(s.kw) + '<small>kW</small>', hub ? '#12161C' : kwColor(s)), keyboard: false }).on('click', open(s)).addTo(hub ? LY.hubs : LY.st);
+    else if (hub) L.marker([s.lat, s.lon], { icon: symIcon('star', '★', lvl), keyboard: false }).on('click', open(s)).addTo(LY.hubs);
+    else L.circleMarker([s.lat, s.lon], { renderer: cv, radius: lvl === 2 ? 8 : s.kw >= 150 ? 5 : 4, color: '#fff', weight: lvl === 2 ? 2 : 1.5, fillColor: kwColor(s), fillOpacity: .95, bubblingMouseEvents: false }).on('click', open(s)).addTo(LY.st);
   }
   for (const id in favs) {
     if (stopIds.has(id)) continue;
-    const s = rt?.st.find(x => x.id === id), f = s || favs[id];
-    L.marker([f.lat, f.lon], { icon: L.divIcon({ className: '', html: '<div class="favm">♥</div>', iconSize: [20, 20] }) })
-      .bindPopup(() => s ? popup(s) : `<b>${esc(f.name)}</b><br>Favorit<div><button class="btn sm sec" data-fav="${esc(id)}">♥ Entfernen</button></div>`).addTo(LY.favs);
+    const s = rt?.st.find(x => x.id === id) || { ...favs[id], id, far: true };
+    if (!visible(s)) continue;
+    const icon = lvl === 3 && s.kw ? pillIcon('fav', '♥ ' + Math.round(s.kw) + '<small>kW</small>', '#E0457B') : symIcon('favm', '♥', lvl);
+    L.marker([s.lat, s.lon], { icon, keyboard: false, zIndexOffset: 500 }).on('click', open(s)).addTo(LY.favs);
   }
-  P.stops.forEach((x, i) => L.marker([x.st.lat, x.st.lon], { zIndexOffset: 1000, icon: L.divIcon({ className: '', html: `<div class="pin">${i + 1}</div>`, iconSize: [32, 32], iconAnchor: [16, 16] }) })
-    .on('click', () => { stopIdx = i; go('stop'); }).addTo(LY.stops));
+  const ps = lvl === 1 ? 32 : 40;
+  P.stops.forEach((x, i) => L.marker([x.st.lat, x.st.lon], { zIndexOffset: 1000, keyboard: false, icon: L.divIcon({ className: '', html: `<div class="mkw"><div class="pin" style="width:${ps}px;height:${ps}px">${i + 1}</div></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }) })
+    .on('click', e => { L.DomEvent.stop(e); stopIdx = i; go('stop'); }).addTo(LY.stops));
+}
+map.on('moveend', () => { if (R() && view !== 'fahrt' && view !== 'drive' && (zoomLevel() !== drawnLvl || drawnLvl === 3)) drawStations(lastP); });
+map.on('click', () => { if (view === 'station') go(prevView); });
+function openStation(s) {
+  if (view !== 'station') prevView = view === 'stop' ? 'plan' : view;
+  selSt = s;
+  go('station');
+  const z = Math.max(map.getZoom(), 11);
+  map.setView([s.lat, s.lon], z, { animate: false });
+  map.panBy([0, Math.min(snapPx('mid'), $('grab').offsetHeight + $('sbody').scrollHeight) / 2 - 30], { animate: false });
 }
 function pads() {
   // Zielhöhe des Sheets (nicht die gerade animierte Höhe)
@@ -417,19 +435,24 @@ function render() {
   $('drive').classList.toggle('hide', view !== 'drive');
   $('search').classList.toggle('hide', view !== 'plan');
   $('chips').classList.toggle('hide', view !== 'plan');
-  $('backBtn').classList.toggle('hide', view !== 'stop');
+  $('backBtn').classList.toggle('hide', view !== 'stop' && view !== 'station');
+  $('fabs').classList.toggle('hide', full || view === 'auto');
+  $('fitBtn').classList.toggle('hide', !R());
   applySheet();
-  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.go === (view === 'stop' ? 'plan' : view)));
+  const tabView = view === 'stop' ? 'plan' : view === 'station' ? prevView : view;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.go === tabView));
   $('chipSoc').textContent = S.soc; $('chipCap').textContent = S.cap; $('chipKw').textContent = S.minKw;
   layout();
   if (view === 'fahrt') return renderFahrt();
   if (view === 'drive') return renderDrive();
-  $('sbody').innerHTML = view === 'stop' ? viewStop() : view === 'explore' ? viewExplore() : view === 'auto' ? viewAuto() : viewPlan();
+  $('sbody').innerHTML = view === 'stop' ? viewStop() : view === 'station' ? viewStation() : view === 'explore' ? viewExplore() : view === 'auto' ? viewAuto() : viewPlan();
   if (!full) drawStations();
 }
 function layout() {
   const r = $('search').getBoundingClientRect();
   $('chips').style.top = (r.bottom + 8) + 'px';
+  const at = view === 'plan' ? $('chips').getBoundingClientRect().bottom + 2 + 'px' : 'calc(var(--sat) + 8px)';
+  document.documentElement.style.setProperty('--attr', at);
 }
 
 function viewPlan() {
@@ -487,6 +510,25 @@ function viewStop() {
       <span class="r"><b>${o.a === s ? 'gewählt' : o.warn ? '–' : fmtDelta(o.d)}</b><span class="small" style="display:block">${o.a === s ? fmtMin(P.total) + ' gesamt' : o.note}</span></span></button>`).join('')}</div>`;
 }
 
+function viewStation() {
+  const s = selSt; if (!s) { setTimeout(() => go(prevView)); return ''; }
+  const rt = R(), P = lastP || { stops: [] };
+  const si = P.stops.findIndex(x => x.st.id === s.id);
+  const onRoute = rt && s.along != null && !s.far;
+  const planned = vias.some(v => v.id === s.id);
+  const where = si >= 0 ? `Ladestopp ${si + 1} deiner Route · km ${Math.round(s.along)}`
+    : onRoute ? (s.off > .5 ? `${s.off.toFixed(1)} km neben der Route · +${Math.round(s.detour)} min Umweg` : `Direkt an der Route · km ${Math.round(s.along)}`) : favs[s.id] ? 'Favorit' : '';
+  return `<div class="small">${esc(where)}</div>
+    <div class="sh" style="align-items:flex-start;margin-top:2px"><h2 style="font-size:22px">${esc(s.name)}</h2>
+      <button class="heart${favs[s.id] ? ' on' : ''}" data-fav="${esc(s.id)}" aria-label="${favs[s.id] ? 'Favorit entfernen' : 'Als Favorit merken'}"><svg width="22" height="22" viewBox="0 0 24 24" fill="${favs[s.id] ? '#E0457B' : 'none'}" stroke="#E0457B" stroke-width="2" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.3-9.2C1.5 8.6 3.6 5 7 5c2 0 3.4 1.1 5 3 1.6-1.9 3-3 5-3 3.4 0 5.5 3.6 4.3 6.8C19.5 16.4 12 21 12 21z"/></svg></button></div>
+    <div class="pills">${s.kw ? `<span class="pill dark">${Math.round(s.kw)} kW</span>` : ''}${s.cap ? `<span class="pill">${s.cap} Ladepunkte</span>` : ''}${s.h === 1 ? '<span class="pill">24/7</span>' : ''}</div>
+    ${s.addr || typeof s.h === 'string' ? `<p class="small" style="margin:10px 0 0">${esc(s.addr || '')}${typeof s.h === 'string' ? (s.addr ? ' · ' : '') + esc(s.h) : ''}</p>` : ''}
+    ${s.tesla ? '<p class="small" style="margin:6px 0 0">Tesla Supercharger: in der Tesla-App prüfen, ob er für andere Marken freigegeben ist.</p>' : ''}
+    <div class="row">${si >= 0 ? `<button class="btn pri" data-stop="${si}">Ladestopp ansehen</button>`
+      : onRoute && s.off <= 25 ? `<button class="btn ${planned ? 'sec' : 'pri'}" data-via="${esc(s.id)}">${planned ? 'Nicht mehr einplanen' : 'Hier laden'}</button>` : ''}</div>
+    <div class="links"><a class="btn sm out" href="https://maps.apple.com/?daddr=${s.lat},${s.lon}&dirflg=d" target="_blank" rel="noopener">Apple Karten</a><a class="btn sm out" href="https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=driving" target="_blank" rel="noopener">Google Maps</a></div>`;
+}
+
 function viewExplore() {
   const rt = R();
   const favList = Object.entries(favs);
@@ -510,7 +552,7 @@ function placeRow(s, big, fav, far) {
   const planned = vias.some(v => v.id === s.id);
   const meta = far ? 'Nicht in der Nähe dieser Route' : `${s.cap ? s.cap + ' Ladepunkte · ' : ''}${s.known ? Math.round(s.kw) + ' kW · ' : ''}${s.off < 1 ? 'an der Route' : '+' + Math.round(s.detour) + ' min Umweg'}`;
   return `<div class="place"><span class="badge${fav ? ' fav' : ''}">${esc(big)}</span>
-    <button class="t" data-fly="${s.lat},${s.lon}"><b>${esc(s.name)}</b><span class="small">${esc(meta)}</span></button>
+    <button class="t" data-st="${esc(s.id)}"><b>${esc(s.name)}</b><span class="small">${esc(meta)}</span></button>
     ${!far && R() && s.off <= 25 ? `<button class="btn sm ${planned ? 'pri' : 'out'}" data-via="${esc(s.id)}">${planned ? 'Eingeplant' : 'Einplanen'}</button>` : fav ? `<button class="btn sm out" data-fav="${esc(s.id)}" aria-label="Favorit entfernen">♥</button>` : ''}</div>`;
 }
 
@@ -614,7 +656,7 @@ function renderDrive() {
 
 /* ---------- Klicks ---------- */
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-go],[data-act],[data-route],[data-stop],[data-pick],[data-fav],[data-via],[data-ex],[data-fly],[data-recent]');
+  const t = e.target.closest('[data-go],[data-act],[data-route],[data-stop],[data-pick],[data-fav],[data-via],[data-ex],[data-st],[data-recent]');
   if (!t) return;
   if (justDragged && $('sheet').contains(t)) return;
   const d = t.dataset;
@@ -632,7 +674,7 @@ document.addEventListener('click', e => {
   if (d.fav) { map.closePopup(); return toggleFav(d.fav); }
   if (d.via) { map.closePopup(); return toggleVia(d.via); }
   if (d.ex) { exTab = d.ex; return render(); }
-  if (d.fly) { const [a, b] = d.fly.split(',').map(Number); map.setView([a, b], 13); map.panBy([0, $('sheet').offsetHeight / 2 - 40]); return; }
+  if (d.st) { const s = R()?.st.find(x => x.id === d.st) || (favs[d.st] && { ...favs[d.st], id: d.st, far: true }); if (s) openStation(s); return; }
   if (d.recent != null) {
     const r = recent[+d.recent]; if (!r) return;
     $('from').value = r.from; $('from').dataset.lat = r.a.lat; $('from').dataset.lon = r.a.lon;
@@ -651,7 +693,7 @@ document.addEventListener('change', e => {
   ov = {}; $('chipSoc').textContent = S.soc; $('chipCap').textContent = S.cap; $('chipKw').textContent = S.minKw;
   if (R()) drawStations();
 });
-$('backBtn').onclick = () => go('plan');
+$('backBtn').onclick = () => go(view === 'station' ? prevView : 'plan');
 
 /* ---------- Bottom Sheet ziehen ----------
    Drei Stufen: eingeklappt, halb, groß. Ziehen am Griff oder an der Überschrift geht immer;
@@ -669,6 +711,9 @@ function applySheet(anim = true) {
   s.style.transition = anim ? '' : 'none';
   s.style.maxHeight = snapPx(sheetState) + 'px';
   s.classList.toggle('min', sheetState === 'min');
+  const target = Math.min(snapPx(sheetState), $('grab').offsetHeight + $('sbody').scrollHeight);
+  $('fabs').style.transition = anim ? '' : 'none';
+  document.documentElement.style.setProperty('--sh', target + 'px');
 }
 const refit = () => { if (R() && view === 'plan') fit(); };
 $('grab').onclick = () => { if (justDragged) return; sheetState = sheetState === 'min' ? 'mid' : 'min'; applySheet(); refit(); };
@@ -695,7 +740,10 @@ $('grab').onclick = () => { if (justDragged) return; sheetState = sheetState ===
       sh.style.transition = 'none';
     }
     if (e.cancelable) e.preventDefault();
-    sh.style.maxHeight = Math.max(60, Math.min(snapPx('max'), h0 - dy)) + 'px';
+    const hh = Math.max(60, Math.min(snapPx('max'), h0 - dy));
+    sh.style.maxHeight = hh + 'px';
+    $('fabs').style.transition = 'none';
+    document.documentElement.style.setProperty('--sh', Math.min(hh, $('grab').offsetHeight + $('sbody').scrollHeight) + 'px');
     const dt = Math.max(1, e.timeStamp - lastT);
     vel = .7 * vel + .3 * ((t.clientY - lastY) / dt); lastY = t.clientY; lastT = e.timeStamp;
   }, { passive: false });
@@ -718,6 +766,19 @@ $('grab').onclick = () => { if (justDragged) return; sheetState = sheetState ===
 }
 window.addEventListener('resize', () => applySheet(false));
 window.addEventListener('resize', layout);
+
+/* ---------- Kartenknöpfe ---------- */
+$('fitBtn').onclick = () => { if (view === 'station' || view === 'stop') go('plan'); fit(); };
+$('meBtn').onclick = () => {
+  if (!navigator.geolocation) return toast('Standort ist auf diesem Gerät nicht verfügbar.');
+  navigator.geolocation.getCurrentPosition(p => {
+    const ll = [p.coords.latitude, p.coords.longitude];
+    LY.me.clearLayers();
+    L.marker(ll, { icon: L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18] }), keyboard: false }).addTo(LY.me);
+    map.setView(ll, Math.max(map.getZoom(), 12));
+  }, () => toast('Standort nicht freigegeben. Erlaube den Zugriff in den Einstellungen von Safari.'), { enableHighAccuracy: true, timeout: 15000 });
+};
+for (const id of ['from', 'to']) $(id).addEventListener('focus', () => { if (sheetState !== 'min') { sheetState = 'min'; applySheet(); } });
 
 /* ---------- App-Sperre ----------
    Einfache Sperre gegen neugierige Besucher. Gespeichert ist nur ein PBKDF2-Hash des Passworts.

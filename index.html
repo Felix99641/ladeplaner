@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <div id="map" aria-label="Karte"></div>
@@ -25,9 +25,9 @@
   <svg width="14" height="56" viewBox="0 0 14 56" aria-hidden="true"><circle cx="7" cy="12" r="5" fill="none" stroke="#12161C" stroke-width="2.5"/><path d="M7 19v18" stroke="#B9BFCC" stroke-width="2" stroke-dasharray="3 3"/><circle cx="7" cy="44" r="5" fill="#12161C"/></svg>
   <div class="fields">
     <label for="from">Von</label>
-    <input id="from" placeholder="Start eingeben" autocomplete="off" enterkeyhint="next">
+    <input id="from" type="search" placeholder="Start eingeben" autocomplete="off" enterkeyhint="next">
     <label for="to">Nach</label>
-    <input id="to" placeholder="Ziel eingeben" autocomplete="off" enterkeyhint="go">
+    <input id="to" type="search" placeholder="Ziel eingeben" autocomplete="off" enterkeyhint="go">
   </div>
   <div class="sbtns">
     <button class="ib" id="locBtn" aria-label="Mein Standort als Start">
@@ -52,6 +52,15 @@
 <button id="backBtn" class="back hide" aria-label="Zurück">
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#12161C" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
 </button>
+
+<div id="fabs" class="fabs">
+  <button class="fab" id="fitBtn" aria-label="Ganze Route zeigen">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#12161C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path d="M8 15c2-1 2-5 4-6s3 0 4-1"/></svg>
+  </button>
+  <button class="fab" id="meBtn" aria-label="Meinen Standort zeigen">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="#2D5BFF" aria-hidden="true"><path d="M21 3L3 10.5l7.5 3 3 7.5z"/></svg>
+  </button>
+</div>
 
 <section id="sheet" class="sheet" aria-live="polite">
   <button id="grab" class="grab" aria-label="Bereich ein- oder ausklappen"></button>
@@ -88,6 +97,6 @@
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
