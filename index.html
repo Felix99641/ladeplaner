@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Ladeplaner">
+<title>Ladeplaner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="style.css?v=1">
+</head>
+<body>
+<div id="map" aria-label="Karte"></div>
+
+<header id="search" class="search">
+  <svg width="14" height="56" viewBox="0 0 14 56" aria-hidden="true"><circle cx="7" cy="12" r="5" fill="none" stroke="#12161C" stroke-width="2.5"/><path d="M7 19v18" stroke="#B9BFCC" stroke-width="2" stroke-dasharray="3 3"/><circle cx="7" cy="44" r="5" fill="#12161C"/></svg>
+  <div class="fields">
+    <label for="from">Von</label>
+    <input id="from" placeholder="Start eingeben" autocomplete="off" enterkeyhint="next">
+    <label for="to">Nach</label>
+    <input id="to" placeholder="Ziel eingeben" autocomplete="off" enterkeyhint="go">
+  </div>
+  <div class="sbtns">
+    <button class="ib" id="locBtn" aria-label="Mein Standort als Start">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#12161C" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+    </button>
+    <button class="ib" id="swapBtn" aria-label="Start und Ziel tauschen">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#12161C" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg>
+    </button>
+  </div>
+  <ul id="sugg" class="sugg" hidden></ul>
+</header>
+
+<div id="chips" class="chips">
+  <button class="chip dark" data-go="auto">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFB000" stroke-width="2.4" aria-hidden="true"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 10v4M6 10v4M9 10v4" stroke-linecap="round"/></svg>
+    Akku <span id="chipSoc">80</span> %
+  </button>
+  <button class="chip" data-go="auto">Born <span id="chipCap">58</span> kWh</button>
+  <button class="chip" data-go="auto">ab <span id="chipKw">50</span> kW</button>
+</div>
+
+<button id="backBtn" class="back hide" aria-label="Zurück">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#12161C" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+</button>
+
+<section id="sheet" class="sheet" aria-live="polite">
+  <button id="grab" class="grab" aria-label="Bereich ein- oder ausklappen"></button>
+  <div id="sbody" class="sbody"></div>
+</section>
+
+<nav id="tabs" class="tabs">
+  <button class="tab" data-go="plan">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>Planen</button>
+  <button class="tab" data-go="explore">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-2.9-5.3 2.9 1.1-6L3.4 9.4l6-.8z"/></svg>Entdecken</button>
+  <button class="tab" data-go="auto">
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 10v4M8 9l-2 3h4l-2 3"/></svg>Mein Born</button>
+</nav>
+
+<section id="fahrt" class="screen hide" aria-label="Fahrt"></section>
+<section id="drive" class="screen dark hide" aria-label="Unterwegs"></section>
+
+<div id="loading" class="loading hide" role="status">
+  <div class="spin" aria-hidden="true"></div>
+  <b id="loadT">Lade …</b>
+  <span id="loadS"></span>
+</div>
+<div id="toast" class="toast hide" role="alert"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js?v=1"></script>
+</body>
+</html>
